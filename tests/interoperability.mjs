@@ -178,6 +178,9 @@ test('Olymp 1.1 mobile restart, desktop projection and whole-base recovery', { t
     const desktopValue = { kind: 'note', id: desktopNote, text: 'Desktop note', related,
       title: 'Desktop title', tags: ['desktop-tag'], aliases: ['desktop alias'], extra: 'Desktop extra' };
     await authoring.put(sdk.recordKey(desktopValue), desktopValue);
+    const linkedArtifact = { ...related[0], name: 'Curve Sketchbook', primaryUrl: 'https://example.org/curves',
+      urls: { archive: 'https://web.archive.org/web/2026/https://example.org/curves' } };
+    await authoring.put(sdk.recordKey(linkedArtifact), linkedArtifact);
     await authoring.sync();
     const originalUnknown = (await authoring.records()).find(h => h.id === academicOp);
     authoring.close();
@@ -278,6 +281,7 @@ test('Olymp 1.1 mobile restart, desktop projection and whole-base recovery', { t
     assert.deepEqual(edited.value, { ...desktopValue, text: 'Updated from Queue', tags: ['desktop-tag', 'no-queue'],
       related: [{ ...related[0], relation: 'cited in' }] });
     assert.equal(heads.find(h => h.key === sdk.recordKey({ kind: 'note', id: disposable.id })).deleted, true);
+    assert.deepEqual(heads.find(h => h.key === sdk.recordKey(linkedArtifact)).value, linkedArtifact);
     recovered.close();
 
     await mobile('switch');

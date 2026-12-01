@@ -88,7 +88,7 @@ test('Olymp 1.1 mobile restart, desktop projection and whole-base recovery', { t
     async function startService(directory = data) {
       // The real Olymp router serves HTTP/1.1 over an inherited Unix stream.
       server = spawned('sh', ['-c', 'exec "$1" --connected-stdin <&3', 'olymp', olymp],
-        { stdio: ['ignore', 'pipe', 'inherit', 'pipe'], env: { ...process.env, OLYMP_DATA: directory } });
+        { stdio: ['ignore', 'pipe', 'inherit', 'pipe'], env: { ...process.env, OLYMP_DATA: directory, OLYMP_SIGNUP: 'open' } });
       assert.equal(await ready(server), 'Olymp v1 ready');
       const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
       agent.createConnection = () => server.stdio[3];

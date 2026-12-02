@@ -215,7 +215,7 @@ public final class Workspace {
             Runnable done, Consumer<Exception> failed) {
         account(() -> {
             try {
-                initialized.get().signIn(transport, origin, name, password, signup, includeLocal, "Gestalter Android");
+                initialized.get().signIn(transport, origin, name, password, signup, includeLocal, "theadoc-mobile");
             } finally {
                 Arrays.fill(password, (byte) 0);
             }

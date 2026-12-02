@@ -63,7 +63,7 @@ if [[ ! -f "$store" ]]; then
 fi
 "$tools/apksigner" sign --ks "$store" --ks-key-alias "$alias" \
     --ks-pass env:GESTALTER_SIGNING_PASSWORD --key-pass env:GESTALTER_SIGNING_PASSWORD \
-    --out build/gestalter-mobile.apk build/apk/aligned.apk
-"$tools/apksigner" verify build/gestalter-mobile.apk
-"$tools/zipalign" -c -P 16 4 build/gestalter-mobile.apk
-echo "APK: $PWD/build/gestalter-mobile.apk"
+    --out build/theadoc-mobile.apk build/apk/aligned.apk
+"$tools/apksigner" verify build/theadoc-mobile.apk
+"$tools/zipalign" -c -P 16 4 build/theadoc-mobile.apk
+echo "APK: $PWD/build/theadoc-mobile.apk"

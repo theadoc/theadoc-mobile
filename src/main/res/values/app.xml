@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Gestalter</string>
+    <string name="app_name">theadoc-mobile</string>
     <style name="AppTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
         <item name="android:windowBackground">#f9f9ef</item>

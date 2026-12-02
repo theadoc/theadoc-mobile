@@ -11,10 +11,10 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { deflateSync, crc32 } from 'node:zlib';
 
-const desktopRoot = resolve(process.env.GESTALTER_DESKTOP ?? '../gestalter-desktop');
-const olymp = resolve(process.env.OLYMP_BINARY ?? '../thia-olymp/target/debug/olymp');
+const desktopRoot = resolve(process.env.GESTALTER_DESKTOP ?? '../theadoc-desktop');
+const olymp = resolve(process.env.OLYMP_BINARY ?? '../olymp.theadoc/target/debug/olymp');
 const origin = 'http://127.0.0.1:8787';
-const credentials = { name: 'mobile.e2e', password: 'a guest learns café 🙂', device: 'Gestalter desktop host' };
+const credentials = { name: 'mobile.e2e', password: 'a guest learns café 🙂', device: 'theadoc-desktop host' };
 const desktopNote = '87ec3044-2ae0-445a-9b0f-b903eb515024';
 const disposalKeyPrefix = 'Disposable Queue note';
 
@@ -61,7 +61,7 @@ async function stop(child, signal) {
 }
 
 test('Olymp 1.1 mobile restart, desktop projection and whole-base recovery', { timeout: 60000 }, async () => {
-  const temp = await mkdtemp(join(tmpdir(), 'gestalter-mobile-proof-'));
+  const temp = await mkdtemp(join(tmpdir(), 'theadoc-mobile-proof-'));
   const processes = new Set();
   const spawned = (cmd, args, config) => {
     const child = spawn(cmd, args, config);

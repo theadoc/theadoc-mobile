@@ -1,4 +1,4 @@
-# Connect Gestalter Mobile to Olymp
+# Connect theadoc-mobile to Olymp
 
 The Olymp origin is fixed when the APK is built. Users never enter it. `scripts/build-apk.sh` reads `OLYMP_ORIGIN` and defaults to `https://gestalter.koljasam.com`. It accepts only an HTTPS origin without a path, or HTTP on loopback or the emulator host `10.0.2.2` (for example `OLYMP_ORIGIN=http://10.0.2.2:8787 mise run dev` against a local Olymp).
 

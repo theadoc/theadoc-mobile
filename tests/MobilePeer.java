@@ -108,7 +108,7 @@ public final class MobilePeer {
             case "enroll":
                 identities();
                 save(replica, "Guest capture", true, picture);
-                profile.signIn(PIPE, ORIGIN, "Mobile.E2E", PASSWORD, true, true, "Gestalter Android host");
+                profile.signIn(PIPE, ORIGIN, "Mobile.E2E", PASSWORD, true, true, "theadoc-mobile host");
                 sync(profile.replica());
                 require(profile.auth() == Profile.Auth.ACTIVE, "Sign-in did not activate the account");
                 try {
@@ -122,7 +122,7 @@ public final class MobilePeer {
                 } catch (Olymp.HttpFailure expected) {
                     require(profile.auth() == Profile.Auth.REJECTED, "A 401 did not mark the session rejected");
                 }
-                profile.signIn(PIPE, ORIGIN, "mobile.e2e", PASSWORD, false, false, "Gestalter Android renewed");
+                profile.signIn(PIPE, ORIGIN, "mobile.e2e", PASSWORD, false, false, "theadoc-mobile renewed");
                 require(profile.auth() == Profile.Auth.ACTIVE, "Signing in again did not resume the session");
                 require(profile.replica().pending(), "Signing in again dropped pending work");
                 sync(profile.replica());
@@ -190,7 +190,7 @@ public final class MobilePeer {
                 sync(profile.replica());
                 require(profile.replica().notes().isEmpty(), "New account inherited records");
                 profile.signOut(PIPE);
-                profile.signIn(PIPE, ORIGIN, "mobile.e2e", PASSWORD, false, true, "Gestalter Android reopened");
+                profile.signIn(PIPE, ORIGIN, "mobile.e2e", PASSWORD, false, true, "theadoc-mobile reopened");
                 imageMatches(profile.replica(), note(profile.replica(), "Capture offline 🖼"), png);
                 sync(profile.replica());
                 send("result", profile.replica().status());
@@ -200,7 +200,7 @@ public final class MobilePeer {
                 profile.signOut(OFFLINE);
                 save(profile.replica(), "Keep in local workspace", false);
                 String newOrigin = "https://moved.olymp.test";
-                profile.signIn(PIPE, newOrigin, "mobile.e2e", PASSWORD, false, false, "Gestalter Android moved");
+                profile.signIn(PIPE, newOrigin, "mobile.e2e", PASSWORD, false, false, "theadoc-mobile moved");
                 require(profile.account().id.equals(accountId) && profile.account().origin.equals(newOrigin),
                         "The existing Olymp account did not reopen at the new origin");
                 require(profile.replica().notes().isEmpty(), "The new origin reused the old local replica");

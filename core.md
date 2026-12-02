@@ -1,4 +1,4 @@
-# Gestalter mobile
+# theadoc-mobile
 
 Capture a thought immediately, optionally attach an image, and revisit a small random selection of notes. Design the screens for one-handed use. The initial product is a native Android app. Keep record handling, sync behavior and acceptance examples portable so a future iOS implementation can follow the same contract.
 

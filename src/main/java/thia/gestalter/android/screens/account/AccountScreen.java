@@ -61,7 +61,7 @@ public final class AccountScreen extends Screen {
         ui.fill(page, ui.text(active.origin, 14, Theme.MUTED));
         boolean here = active.origin.equals(origin);
         if (!here) {
-            ui.fill(page, ui.text("This version of Gestalter syncs with " + origin
+            ui.fill(page, ui.text("This version of theadoc-mobile syncs with " + origin
                     + ". Let pending notes sync, then sign out and sign in again to move this account.", 14, Theme.MUTED));
         }
         if (shown == Profile.Auth.REJECTED) {

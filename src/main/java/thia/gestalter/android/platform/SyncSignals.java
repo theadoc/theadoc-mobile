@@ -5,7 +5,6 @@ import android.content.*;
 import android.net.*;
 
 public final class SyncSignals {
-    private static final int RECONNECT = 11;
     private static final int PERIODIC = 12;
     private final JobScheduler scheduler;
     private final ComponentName service;
@@ -19,15 +18,13 @@ public final class SyncSignals {
                 });
     }
 
-    public void schedule(boolean pending) {
+    /** A periodic window in which the app joins the relay and syncs with whichever devices are online. */
+    public void schedule() {
         if (!current(PERIODIC))
             scheduler.schedule(job(PERIODIC).setPeriodic(15 * 60 * 1000L).build());
-        if (pending && !current(RECONNECT))
-            scheduler.schedule(job(RECONNECT).setBackoffCriteria(30000, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build());
     }
 
     public void cancel() {
-        scheduler.cancel(RECONNECT);
         scheduler.cancel(PERIODIC);
     }
 

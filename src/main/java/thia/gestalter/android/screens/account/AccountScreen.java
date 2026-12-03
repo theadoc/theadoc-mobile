@@ -8,7 +8,7 @@ import thia.gestalter.android.ui.*;
 import thia.gestalter.android.workspace.Workspace;
 import thia.gestalter.core.*;
 
-/** Olymp sign-in, sign-out and session renewal. The origin is fixed by the build. */
+/** Olymp sign-in, sign-out, session renewal, devices and account deletion. The origin is fixed by the build. */
 public final class AccountScreen extends Screen {
     private static final int TEXT = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_NORMAL;
     private static final int PASSWORD = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD;
@@ -62,7 +62,7 @@ public final class AccountScreen extends Screen {
         boolean here = active.origin.equals(origin);
         if (!here) {
             ui.fill(page, ui.text("This version of theadoc-mobile syncs with " + origin
-                    + ". Let pending notes sync, then sign out and sign in again to move this account.", 14, Theme.MUTED));
+                    + ". Sign out and sign in again to move this account; it fills from your other devices.", 14, Theme.MUTED));
         }
         if (shown == Profile.Auth.REJECTED) {
             ui.fill(page, ui.text("Olymp ended this session, so sync is paused. Notes on this device are kept.",
@@ -73,12 +73,43 @@ public final class AccountScreen extends Screen {
                         () -> authenticate(active.origin, active.name, password, false, false)));
             }
         } else if (here) {
-            ui.fill(page, ui.text("Signed in. Notes sync automatically.", 14, Theme.MUTED));
+            ui.fill(page, ui.text("Notes sync with your other devices while they are online at the same time. "
+                    + "Olymp keeps no copy of your notes.", 14, Theme.MUTED));
+            ui.fill(page, ui.heading("Devices", 16));
+            LinearLayout devices = ui.column();
+            ui.fill(page, devices);
+            showDevices(devices);
         }
         ui.fill(actions, ui.button("Sign out", false, () -> {
             if (!start()) return;
             workspace.signOut(this::finished, this::failed);
         }));
+        if (here && shown == Profile.Auth.ACTIVE) {
+            ui.fill(actions, ui.button("Delete account", false, () -> Dialogs.confirm(ui.context,
+                    "Delete the account " + active.name + "? Every device is signed out. Notes already on a "
+                            + "device stay there but no longer sync.", "Keep account", "Delete", () -> {
+                        if (!start()) return;
+                        workspace.deleteAccount(this::finished, this::failed);
+                    })));
+        }
+    }
+
+    private void showDevices(LinearLayout list) {
+        Views ui = host.views();
+        Workspace workspace = host.workspace();
+        workspace.devices(rows -> {
+            list.removeAllViews();
+            for (Olymp.Device device : rows) {
+                LinearLayout row = ui.row();
+                ui.weighted(row, ui.text(device.label + (device.current ? " (this device)"
+                        : device.online ? " · online" : ""), 14, Theme.INK));
+                if (!device.current) {
+                    row.addView(ui.button("Sign out", false, () -> workspace.revokeDevice(device.id,
+                            () -> showDevices(list), error -> host.message(Workspace.describe(error, true), true))));
+                }
+                ui.fill(list, row);
+            }
+        }, error -> host.message(Workspace.describe(error, true), true));
     }
 
     private void authenticate(String origin, String name, EditText field, boolean signup, boolean includeLocal) {

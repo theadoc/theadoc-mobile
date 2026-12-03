@@ -19,6 +19,7 @@ public final class Workspace {
     private final ScheduledExecutorService network = Executors.newSingleThreadScheduledExecutor();
     private final ExecutorService previews = Executors.newFixedThreadPool(2);
     private final Olymp.Transport transport = new AndroidTransport();
+    private final RelaySocket.Connector sockets = new AndroidSockets();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<Runnable> listeners = new LinkedHashSet<>();
     private final List<Consumer<Boolean>> waiters = new ArrayList<>();
@@ -67,9 +68,14 @@ public final class Workspace {
     public void observe(Runnable listener) { listeners.add(listener); }
     public void removeObserver(Runnable listener) { listeners.remove(listener); }
 
+    /** In the foreground the relay connection stays open; in the background it closes after a grace period. */
     public void foreground(boolean active) {
         foreground = active;
         if (active) sync();
+        else network.schedule(() -> {
+            Profile current = profile;
+            if (!foreground && current != null) current.replica().disconnect();
+        }, 20, TimeUnit.SECONDS);
     }
 
     private void notifyUi() {
@@ -80,7 +86,7 @@ public final class Workspace {
 
     private void schedule() {
         if (profile.auth() != Profile.Auth.ACTIVE) signals.cancel();
-        else signals.schedule(profile.replica().pending());
+        else signals.schedule();
     }
 
     private void committed() {
@@ -101,20 +107,29 @@ public final class Workspace {
         network.execute(this::runSync);
     }
 
+    // Joins the relay. In the background (scheduled job, network change) it stays only until this
+    // device matches the devices that are online, or briefly when none is.
     private void runSync() {
         boolean retry = false;
         try {
             Profile current = initialized.get();
             // A rejected token stays rejected until the user signs in again.
             if (current.auth() == Profile.Auth.ACTIVE) {
-                current.replica().sync(transport);
-                retry = current.replica().pending();
+                Replica replica = current.replica();
+                replica.onChange(() -> {
+                    notifyUi();
+                    main.post(this::schedule);
+                });
+                replica.connect(sockets);
+                if (!foreground) {
+                    replica.awaitSync(20000, 3000);
+                    if (!foreground) replica.disconnect();
+                }
             }
         } catch (ExecutionException error) {
             retry = false;
-        } catch (Olymp.HttpFailure error) {
-            retry = error.status != 401 && error.status != 403 && error.status != 413;
-            if (error.status == 401) main.post(this::schedule);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
         } catch (Exception error) {
             retry = true;
         } finally {
@@ -226,6 +241,26 @@ public final class Workspace {
         account(() -> initialized.get().signOut(transport), done, failed);
     }
 
+    /** The account's signed-in devices, including which are online now. */
+    public void devices(Consumer<List<Olymp.Device>> done, Consumer<Exception> failed) {
+        submit(network, () -> {
+            Olymp.Session account = initialized.get().account();
+            if (account == null) return Collections.<Olymp.Device>emptyList();
+            return Olymp.devices(transport, account);
+        }, done, failed);
+    }
+
+    public void revokeDevice(String id, Runnable done, Consumer<Exception> failed) {
+        submit(network, () -> {
+            Olymp.revoke(transport, initialized.get().account(), id);
+            return null;
+        }, unused -> done.run(), failed);
+    }
+
+    public void deleteAccount(Runnable done, Consumer<Exception> failed) {
+        account(() -> initialized.get().deleteAccount(transport), done, failed);
+    }
+
     private interface AccountWork { void run() throws Exception; }
 
     private void account(AccountWork work, Runnable done, Consumer<Exception> failed) {
@@ -246,7 +281,8 @@ public final class Workspace {
             int status = ((Olymp.HttpFailure) error).status;
             detail = status == 429 ? "Too many sign-in attempts. Try again later."
                     : status == 409 ? "That login name already exists."
-                    : status == 401 ? "Unable to unlock this Olymp account." : error.getMessage();
+                    : status == 401 ? "Unable to unlock this Olymp account."
+                    : status == 404 ? "That device is already signed out." : error.getMessage();
         } else if (error instanceof java.io.IOException) {
             detail = account ? "Could not reach Olymp or save account settings."
                     : "Could not save to local storage or read the selected image.";

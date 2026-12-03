@@ -86,13 +86,26 @@ public final class Profile {
     public synchronized void signOut(Olymp.Transport transport) throws Exception {
         Olymp.Session previous = account();
         if (previous == null) return;
-        // Make the local switch durable even when the service is unreachable.
+        leaveAccount();
+        try { Olymp.logout(transport, previous); }
+        catch (java.io.IOException unavailable) { /* Local access has already been cleared. */ }
+    }
+
+    /** Deletes the Olymp account, then switches to a local workspace. The notes stay on this device. */
+    public synchronized void deleteAccount(Olymp.Transport transport) throws Exception {
+        Olymp.Session previous = account();
+        if (previous == null) return;
+        Olymp.deleteAccount(transport, previous);
+        leaveAccount();
+    }
+
+    // Make the local switch durable even when the service is unreachable.
+    private void leaveAccount() throws Exception {
         Olymp.Session local = guest == null ? newGuest() : guest;
         Replica next = new Replica(disk, directory, local);
         remember(null, local);
         guest = local;
+        replica.disconnect();
         replica = next;
-        try { Olymp.logout(transport, previous); }
-        catch (java.io.IOException unavailable) { /* Local access has already been cleared. */ }
     }
 }

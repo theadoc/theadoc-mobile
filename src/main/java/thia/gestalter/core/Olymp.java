@@ -88,6 +88,36 @@ public final class Olymp {
         request(transport, session, "logout", "POST", null, null);
     }
 
+    /** A signed-in session of the account. {@code id} identifies it for {@link #revoke}. */
+    public static final class Device {
+        public final String id;
+        public final String label;
+        public final boolean current;
+        public final boolean online;
+
+        Device(JsonObject row) {
+            id = row.get("id").getAsString();
+            label = row.get("device").getAsString();
+            current = row.get("current").getAsBoolean();
+            online = row.get("online").getAsBoolean();
+        }
+    }
+
+    public static List<Device> devices(Transport transport, Session session) throws IOException {
+        List<Device> result = new ArrayList<>();
+        for (JsonElement row : json(transport, session, "devices", "GET", null).getAsJsonArray())
+            result.add(new Device(row.getAsJsonObject()));
+        return result;
+    }
+
+    public static void revoke(Transport transport, Session session, String device) throws IOException {
+        request(transport, session, "devices/" + URLEncoder.encode(device, "UTF-8"), "DELETE", null, null);
+    }
+
+    static void deleteAccount(Transport transport, Session session) throws IOException {
+        request(transport, session, "account", "DELETE", null, null);
+    }
+
     private static JsonObject post(Transport transport, String origin, String path, JsonObject data)
             throws IOException {
         byte[] response = transport.request(origin, path, "POST", Collections.singletonMap("Content-Type", "application/json"),

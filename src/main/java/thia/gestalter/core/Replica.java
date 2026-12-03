@@ -13,29 +13,30 @@ public final class Replica {
     private final Olymp.Session session;
     private final byte[] context;
     private State state;
-    private volatile String status;
     private volatile boolean rejected;
+    private volatile Runnable onChange = () -> {};
+    // Relay session, guarded by this.
+    private RelaySocket relay;
+    private int self;
+    private final Map<Integer, Peer> peers = new HashMap<>();
+    private String digest;
+    private String problem;
 
     private static final class State {
         final Manifest base;
-        final long revision;
-        final boolean pending;
         final String owner;
 
-        State(Manifest base, long revision, boolean pending, String owner) {
+        State(Manifest base, String owner) {
             this.base = base;
-            this.revision = revision;
-            this.pending = pending;
             this.owner = owner;
         }
 
         static State read(JsonObject data) {
-            return new State(Manifest.read(data.getAsJsonObject("base")), data.get("revision").getAsLong(),
-                    data.get("pending").getAsBoolean(), Json.string(data, "owner", null));
+            return new State(Manifest.read(data.getAsJsonObject("base")), Json.string(data, "owner", null));
         }
 
         JsonObject json() {
-            return Json.object("base", base.json(), "revision", revision, "pending", pending, "owner", owner);
+            return Json.object("base", base.json(), "owner", owner);
         }
     }
 
@@ -46,13 +47,24 @@ public final class Replica {
         context = Json.bytes(Json.tuple("olymp", 1, session.id, "chunk"));
         Path file = directory.resolve("replica.json");
         state = Files.exists(file) ? State.read(Json.parse(Files.readAllBytes(file)).getAsJsonObject())
-                : new State(new Manifest(), 0, false, null);
-        status = session.token == null ? "Local workspace" : state.pending ? "Pending sync" : "Awaiting sync";
+                : new State(new Manifest(), null);
+        digest = digest(state.base);
     }
 
     Olymp.Session account() { return session.token == null ? null : session; }
 
-    public String status() { return status; }
+    public synchronized String status() {
+        if (session.token == null) return "Local workspace";
+        if (rejected) return "Signed out by Olymp";
+        if (self == 0) return "Offline";
+        if (problem != null) return problem;
+        if (peers.isEmpty()) return "No other device online";
+        return (synced() ? "In sync with " : "Syncing with ") + peers.size()
+                + (peers.size() == 1 ? " device" : " devices");
+    }
+
+    /** Runs (on a relay or caller thread) after records or the sync status changed. */
+    public void onChange(Runnable listener) { onChange = listener; }
     /** Olymp refused this session's token; only a new sign-in can resume sync. */
     boolean rejected() { return rejected; }
 
@@ -248,8 +260,8 @@ public final class Replica {
     }
 
     private void write(JsonObject head, Collection<String> observed) throws IOException {
-        commit(new State(state.base.append(head, observed), state.revision, true, null));
-        status = session.token == null ? "Local workspace" : "Pending sync";
+        commit(new State(state.base.append(head, observed), null));
+        changedDigest();
     }
 
     synchronized boolean adoptable() {
@@ -263,7 +275,7 @@ public final class Replica {
         if (!adoptable()) return;
         if (state.owner != null && !owner.equals(state.owner))
             throw new IllegalStateException("Finish moving these local notes using their original account.");
-        if (state.owner == null) commit(new State(state.base, state.revision, state.pending, owner));
+        if (state.owner == null) commit(new State(state.base, owner));
 
         synchronized (destination) {
             State existing = destination.state;
@@ -289,113 +301,285 @@ public final class Replica {
             }
             Manifest adopted = Manifest.read(Json.object("heads", heads, "removed", Json.array(state.base.removed)));
             Manifest merged = existing.base.merge(adopted);
-            if (!merged.equals(existing.base))
-                destination.commit(new State(merged, existing.revision, true, null));
+            if (!merged.equals(existing.base)) {
+                destination.commit(new State(merged, null));
+                destination.digest = digest(merged);
+            }
         }
     }
 
-    private byte[] manifestContext(long revision) {
-        return Json.bytes(Json.tuple("olymp", 1, session.id, "manifest", revision));
+    // --- Relay sync (Olymp protocol 2.0) -------------------------------------------------------
+    // The service only forwards frames between devices of this account that are online together.
+
+    private static final int HAVE = 1, MANIFEST = 2, WANT = 3, BLOB = 4;
+    /** Chunks requested from one peer at a time. Keeps the relay's per-device queue short. */
+    private static final int WINDOW = 8;
+
+    private static final class Peer {
+        final String device;
+        String digest;
+        String sent;
+        Incoming incoming;
+
+        Peer(String device) { this.device = device; }
     }
 
-    private static final class LocalChanged extends Exception {}
+    private static final class Incoming {
+        final Manifest base;
+        final Deque<String> queue;
+        final Set<String> waiting = new HashSet<>();
 
-    public synchronized boolean pending() { return state.pending; }
+        Incoming(Manifest base, Collection<String> missing) {
+            this.base = base;
+            queue = new ArrayDeque<>(missing);
+        }
+    }
 
-    public void sync(Olymp.Transport transport) throws Exception {
-        if (session.token == null) return;
-        status = "Syncing";
+    private interface Handler { boolean run() throws Exception; }
+
+    /** Identifies a manifest by its immutable operation IDs, as every Olymp client computes it. */
+    static String digest(Manifest base) {
         try {
-            for (int attempt = 0; attempt < 5; attempt++) {
-                try {
-                    syncRound(transport);
-                    rejected = false;
-                    return;
-                } catch (LocalChanged retry) {
-                    if (attempt == 4) {
-                        status = "Pending sync";
-                        return;
-                    }
-                } catch (Olymp.HttpFailure failure) {
-                    if (failure.status != 409 || attempt == 4) throw failure;
-                }
-            }
-        } catch (Olymp.HttpFailure error) {
-            switch (error.status) {
-                case 401:
-                    rejected = true;
-                    status = "Signed out by Olymp";
-                    break;
-                case 413: status = "Storage limit reached"; break;
-                default: status = "Sync incomplete"; break;
-            }
-            throw error;
-        } catch (Exception error) {
-            status = error instanceof IOException ? "Connection or storage unavailable" : "Sync incomplete";
-            throw error;
+            return Crypto.digest(Json.bytes(Json.array(Arrays.asList(
+                    Json.array(base.heads.keySet()), Json.array(base.removed)))));
+        } catch (GeneralSecurityException unavailable) {
+            throw new IllegalStateException("SHA-256 is unavailable.", unavailable);
         }
     }
 
-    private void syncRound(Olymp.Transport transport) throws Exception {
-        State snapshot;
-        synchronized (this) { snapshot = state; }
-        JsonObject remoteState = Olymp.json(transport, session, "base", "GET", null).getAsJsonObject();
-        long revision = remoteState.get("revision").getAsLong();
-        JsonElement envelope = remoteState.get("envelope");
-        Manifest remote;
-        if (revision == 0 && envelope.isJsonNull()) remote = new Manifest();
-        else remote = Manifest.read(Json.parse(Crypto.content(session.key, manifestContext(revision),
-                Crypto.decode(envelope.getAsString()), false)).getAsJsonObject());
-        Manifest combined = snapshot.base.merge(remote);
+    private boolean synced() {
+        for (Peer peer : peers.values())
+            if (!digest.equals(peer.digest) || peer.incoming != null) return false;
+        return true;
+    }
 
-        Set<String> references = combined.references();
-        Set<String> missing = new HashSet<>();
-        // Batching keeps response bodies and per-request memory bounded.
-        List<String> ordered = new ArrayList<>(references);
-        for (int offset = 0; offset < ordered.size(); offset += 512) {
-            List<String> batch = ordered.subList(offset, Math.min(offset + 512, ordered.size()));
-            for (JsonElement ref : Olymp.json(transport, session, "missing", "POST", Json.array(batch)).getAsJsonArray()) {
-                String id = ref.getAsString();
-                if (!batch.contains(id)) throw new IOException("Invalid Olymp missing-chunk response.");
-                missing.add(id);
-            }
+    public synchronized boolean connected() { return relay != null; }
+
+    /** Connects to the relay unless already connected, signed out or rejected. */
+    public void connect(RelaySocket.Connector connector) throws IOException {
+        synchronized (this) {
+            if (session.token == null || rejected || relay != null) return;
         }
-        for (String id : references) {
-            byte[] encrypted;
-            boolean fetched = false;
+        RelaySocket socket = RelaySocket.connect(connector,
+                session.origin.replaceFirst("^http", "ws") + "/v1/relay");
+        synchronized (this) {
+            if (relay != null) {
+                socket.close();
+                return;
+            }
+            relay = socket;
+        }
+        socket.sendText(Json.object("token", session.token, "account", session.id).toString());
+        socket.listen(new RelaySocket.Listener() {
+            @Override public void text(String message) {
+                handle(socket, () -> receive(Json.parse(Json.bytes(message)).getAsJsonObject()));
+            }
+
+            @Override public void binary(byte[] message) { handle(socket, () -> receive(message)); }
+
+            @Override public void closed(int code) {
+                synchronized (Replica.this) {
+                    if (relay != socket) return;
+                    forget();
+                    if (code == 4001 || code == 4003) rejected = true;
+                    Replica.this.notifyAll();
+                }
+                onChange.run();
+            }
+        });
+    }
+
+    public void disconnect() {
+        RelaySocket socket;
+        synchronized (this) {
+            socket = relay;
+            forget();
+            notifyAll();
+        }
+        if (socket != null) socket.close();
+    }
+
+    private void forget() {
+        relay = null;
+        self = 0;
+        peers.clear();
+        problem = null;
+    }
+
+    /**
+     * Waits until this replica holds the same records as every connected device. With no other
+     * device online it waits {@code settle} ms for one to appear. False on timeout or disconnect.
+     */
+    public synchronized boolean awaitSync(long timeout, long settle) throws InterruptedException {
+        long start = System.currentTimeMillis();
+        while (true) {
+            long now = System.currentTimeMillis();
+            if (relay == null || rejected) return false;
+            if (self != 0 && problem == null && synced() && (!peers.isEmpty() || now - start >= settle))
+                return true;
+            if (now - start >= timeout) return false;
+            wait(Math.max(1, Math.min(timeout, peers.isEmpty() ? settle : timeout) - (now - start)));
+        }
+    }
+
+    private void handle(RelaySocket socket, Handler work) {
+        String before = status();
+        boolean changed = false;
+        synchronized (this) {
+            if (relay != socket) return;
             try {
-                encrypted = loadChunk(id);
-            } catch (IOException damagedOrAbsent) {
-                encrypted = Olymp.request(transport, session, "chunks/" + id, "GET", null, null);
-                if (!id.equals(Crypto.digest(encrypted))) throw new IOException("Invalid Olymp chunk digest.");
-                fetched = true;
+                changed = work.run();
+            } catch (Exception error) {
+                problem = "Sync incomplete";
             }
-            Crypto.content(session.key, context, encrypted, false);
-            if (fetched) disk.write(chunkPath(id), encrypted);
-            if (missing.contains(id))
-                Olymp.request(transport, session, "chunks/" + id, "PUT", encrypted, "application/octet-stream");
+            notifyAll();
         }
-        synchronized (this) { if (state != snapshot) throw new LocalChanged(); }
-        if (!missing.isEmpty() || !combined.equals(remote)) {
-            long next = revision + 1;
-            byte[] encrypted = Crypto.content(session.key, manifestContext(next), Json.bytes(combined.json()), true);
-            long accepted = Olymp.json(transport, session, "base", "PUT",
-                    Json.object("revision", revision, "envelope", Crypto.encode(encrypted),
-                            "chunks", Json.array(ordered))).getAsLong();
-            if (accepted != next) throw new IOException("Invalid Olymp revision acknowledgement.");
-            revision = accepted;
+        if (changed || !before.equals(status())) onChange.run();
+    }
+
+    private boolean receive(JsonObject message) throws Exception {
+        String type = message.get("type").getAsString();
+        if (type.equals("welcome")) {
+            self = message.get("peer").getAsInt();
+            problem = null;
+            peers.clear();
+            for (JsonElement item : message.getAsJsonArray("peers")) {
+                JsonObject peer = item.getAsJsonObject();
+                peers.put(peer.get("peer").getAsInt(), new Peer(peer.get("device").getAsString()));
+            }
+            announce(0);
+        } else if (type.equals("join")) {
+            int id = message.get("peer").getAsInt();
+            peers.put(id, new Peer(message.get("device").getAsString()));
+            announce(id);
+        } else if (type.equals("leave")) {
+            peers.remove(message.get("peer").getAsInt());
         }
-        State accepted;
-        synchronized (this) {
-            if (state != snapshot) throw new LocalChanged();
-            if (snapshot.pending || snapshot.revision != revision || !snapshot.base.equals(combined)
-                    || !Files.exists(directory.resolve("replica.json")))
-                commit(new State(combined, revision, false, null));
-            accepted = state;
+        return false;
+    }
+
+    private boolean receive(byte[] frame) throws Exception {
+        if (frame.length < 5) return false;
+        int from = java.nio.ByteBuffer.wrap(frame).getInt();
+        Peer peer = peers.get(from);
+        if (peer == null) return false;
+        int type = frame[4];
+        byte[] body = Arrays.copyOfRange(frame, 5, frame.length);
+        switch (type) {
+            case HAVE:
+                peer.digest = open(HAVE, body).getAsJsonObject().get("digest").getAsString();
+                if (!digest.equals(peer.digest) && !digest.equals(peer.sent)) {
+                    peer.sent = digest;
+                    sendSealed(from, MANIFEST, state.base.json());
+                }
+                return false;
+            case MANIFEST: {
+                Manifest remote = Manifest.read(open(MANIFEST, body).getAsJsonObject());
+                Manifest base = peer.incoming == null ? remote : peer.incoming.base.merge(remote);
+                List<String> missing = new ArrayList<>();
+                for (String id : state.base.merge(base).references()) if (!hasChunk(id)) missing.add(id);
+                peer.incoming = new Incoming(base, missing);
+                return proceed(from, peer);
+            }
+            case WANT: {
+                Set<String> known = state.base.references();
+                for (JsonElement item : open(WANT, body).getAsJsonArray()) {
+                    String id = item.getAsString();
+                    if (!known.contains(id)) continue;
+                    byte[] chunk;
+                    try {
+                        chunk = loadChunk(id);
+                    } catch (IOException missing) {
+                        continue;
+                    }
+                    send(from, BLOB, chunk);
+                }
+                return false;
+            }
+            case BLOB: {
+                Incoming incoming = peer.incoming;
+                String id = Crypto.digest(body);
+                if (incoming == null || !incoming.waiting.contains(id)) return false;
+                Crypto.content(session.key, context, body, false);
+                disk.write(chunkPath(id), body);
+                incoming.waiting.remove(id);
+                return incoming.waiting.isEmpty() && proceed(from, peer);
+            }
+            default:
+                return false;
         }
-        Olymp.json(transport, session, "confirm", "POST", Json.object("revision", revision));
-        synchronized (this) {
-            status = state == accepted ? "Fully synced at revision " + revision : "Pending sync";
+    }
+
+    /** Requests the next window of chunks, or merges once every referenced chunk is local. */
+    private boolean proceed(int from, Peer peer) throws Exception {
+        Incoming incoming = peer.incoming;
+        while (!incoming.queue.isEmpty() && hasChunk(incoming.queue.peek())) incoming.queue.poll();
+        if (!incoming.queue.isEmpty()) {
+            List<String> next = new ArrayList<>();
+            while (next.size() < WINDOW && !incoming.queue.isEmpty()) next.add(incoming.queue.poll());
+            incoming.waiting.addAll(next);
+            sendSealed(from, WANT, Json.array(next));
+            return false;
         }
+        peer.incoming = null;
+        Manifest merged = state.base.merge(incoming.base);
+        for (String id : merged.references())
+            if (!hasChunk(id)) throw new IOException("Missing attachment chunk.");
+        if (merged.equals(state.base)) return false;
+        commit(new State(merged, state.owner));
+        digest = digest(merged);
+        announce(0);
+        return true;
+    }
+
+    private boolean hasChunk(String id) {
+        try {
+            loadChunk(id);
+            return true;
+        } catch (IOException | GeneralSecurityException missing) {
+            return false;
+        }
+    }
+
+    /** Tells peers the current digest and pushes the manifest to peers known to differ. */
+    private void announce(int to) throws Exception {
+        if (self == 0) return;
+        sendSealed(to, HAVE, Json.object("digest", digest));
+        for (Map.Entry<Integer, Peer> entry : peers.entrySet()) {
+            Peer peer = entry.getValue();
+            if (to != 0 && entry.getKey() != to || peer.digest == null || peer.digest.equals(digest)
+                    || digest.equals(peer.sent)) continue;
+            peer.sent = digest;
+            sendSealed(entry.getKey(), MANIFEST, state.base.json());
+        }
+    }
+
+    private void changedDigest() {
+        digest = digest(state.base);
+        try {
+            announce(0);
+        } catch (Exception unavailable) {
+            // The relay connection ends; the next connection announces the new digest.
+        }
+        notifyAll();
+    }
+
+    private byte[] peerContext(int type) {
+        return Json.bytes(Json.tuple("olymp", 2, session.id, "peer", type));
+    }
+
+    private void send(int to, int type, byte[] body) throws IOException {
+        if (relay == null) return;
+        byte[] frame = new byte[5 + body.length];
+        java.nio.ByteBuffer.wrap(frame).putInt(to).put((byte) type).put(body);
+        relay.sendBinary(frame);
+    }
+
+    private void sendSealed(int to, int type, JsonElement value) throws Exception {
+        send(to, type, Crypto.content(session.key, peerContext(type), Json.bytes(value), true));
+    }
+
+    private JsonElement open(int type, byte[] body) throws GeneralSecurityException {
+        return Json.parse(Crypto.content(session.key, peerContext(type), body, false));
     }
 }

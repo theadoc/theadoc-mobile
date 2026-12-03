@@ -8,7 +8,7 @@ platform="$sdk/platforms/android-35/android.jar"
 
 # The Olymp origin is fixed per build; users never type it. Override with OLYMP_ORIGIN,
 # e.g. OLYMP_ORIGIN=http://10.0.2.2:8787 for a local Olymp reached from the emulator.
-origin=${OLYMP_ORIGIN:-https://gestalter.koljasam.com}
+origin=${OLYMP_ORIGIN:-https://olymp.theadoc.de}
 if [[ ! "$origin" =~ ^(https://[A-Za-z0-9.-]+|http://(localhost|127\.0\.0\.1|10\.0\.2\.2|\[::1\]))(:[0-9]+)?$ ]]; then
     echo "OLYMP_ORIGIN must be an HTTPS origin (or HTTP on loopback) without a path: $origin" >&2
     exit 1

@@ -1,0 +1,9 @@
+{
+  "source": "../theadoc-core/brand/out",
+  "baseCommit": "64fd9ec",
+  "files": {
+    "src/main/res/values/colors.xml": "colors.xml",
+    "src/main/res/drawable/launcher_foreground.xml": "launcher_foreground.xml",
+    "src/main/res/drawable/wordmark.xml": "wordmark_mobile.xml"
+  }
+}

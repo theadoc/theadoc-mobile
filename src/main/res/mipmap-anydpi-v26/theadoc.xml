@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon, and on Android 12+ the splash: the phone with its t on paper. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/base_200" />
+    <foreground android:drawable="@drawable/launcher_foreground" />
+</adaptive-icon>

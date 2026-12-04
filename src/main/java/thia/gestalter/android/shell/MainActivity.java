@@ -147,6 +147,14 @@ public final class MainActivity extends Activity implements ScreenHost {
         root.setBackgroundColor(Theme.PAPER);
         LinearLayout header = views.column();
         header.setPadding(views.dp(20), views.dp(12), views.dp(20), views.dp(9));
+        ImageView wordmark = new ImageView(this);
+        wordmark.setImageResource(Icons.WORDMARK);
+        wordmark.setColorFilter(Theme.ACCENT);
+        wordmark.setScaleType(ImageView.ScaleType.FIT_START);
+        wordmark.setContentDescription("theadoc");
+        LinearLayout.LayoutParams brand = new LinearLayout.LayoutParams(-1, views.dp(18));
+        brand.bottomMargin = views.dp(8);
+        header.addView(wordmark, brand);
         views.fill(header, views.heading(screen.title(), 28));
         status = views.text(workspace.status(), 13, Theme.MUTED);
         views.fill(header, status);

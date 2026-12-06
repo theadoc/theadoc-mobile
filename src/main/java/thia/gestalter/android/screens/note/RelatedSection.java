@@ -5,14 +5,18 @@ import android.view.View;
 import android.widget.*;
 import java.util.*;
 import java.util.function.Consumer;
+import thia.gestalter.android.navigation.ScreenHost;
+import thia.gestalter.android.platform.Browser;
 import thia.gestalter.android.ui.*;
 import thia.gestalter.core.*;
 
 /**
  * Links from the note to other records: each with an editable relation label and an unlink
- * button, plus a search that adds links. Zettelkasten placements are kept but not shown.
+ * button, plus a search that adds links. An artifact shows its thumbnail and opens its address.
+ * Zettelkasten placements are kept but not shown.
  */
 final class RelatedSection {
+    private final ScreenHost host;
     private final Views ui;
     private final NoteDraft draft;
     private final Runnable changed;
@@ -23,8 +27,9 @@ final class RelatedSection {
     private EditText search;
     private String query = "";
 
-    RelatedSection(Views ui, NoteDraft draft, Runnable changed, Consumer<String> openNote) {
-        this.ui = ui;
+    RelatedSection(ScreenHost host, NoteDraft draft, Runnable changed, Consumer<String> openNote) {
+        this.host = host;
+        this.ui = host.views();
         this.draft = draft;
         this.changed = changed;
         this.openNote = openNote;
@@ -53,8 +58,7 @@ final class RelatedSection {
     void targets(List<Links.Target> loaded) {
         boolean same = loaded.size() == targets.size();
         for (int i = 0; same && i < loaded.size(); i++) {
-            Links.Target a = loaded.get(i), b = targets.get(i);
-            same = a.kind.equals(b.kind) && a.id.equals(b.id) && a.label.equals(b.label);
+            same = loaded.get(i).sameAs(targets.get(i));
         }
         targets = loaded;
         if (same || rows == null) return;
@@ -69,14 +73,21 @@ final class RelatedSection {
         for (Notes.Relation link : new ArrayList<>(related)) {
             if (link.reserved()) continue;
             any = true;
-            String label = Links.label(targets, link.kind, link.id);
+            Links.Target target = Links.find(targets, link.kind, link.id);
+            String label = target == null ? null : target.label;
             LinearLayout row = ui.row();
+            if (target != null && target.thumbnail != null) row.addView(thumbnail(target), new LinearLayout.LayoutParams(ui.dp(64), ui.dp(40)));
             TextView name = ui.text(label == null ? "Unavailable · " + link.id : label + "  · " + link.kind, 15,
                     label == null ? Theme.MUTED : Theme.INK);
             if (label != null && link.kind.equals("note")) {
                 name.setTextColor(Theme.ACCENT);
                 name.setContentDescription("Open linked note " + label);
                 name.setOnClickListener(view -> openNote.accept(Json.recordKey("note", link.id)));
+            }
+            if (target != null && target.primaryUrl != null) {
+                name.setTextColor(Theme.ACCENT);
+                name.setContentDescription("Open " + label + " in the browser");
+                name.setOnClickListener(view -> open(target));
             }
             name.setPadding(0, ui.dp(8), ui.dp(8), ui.dp(8));
             ui.weighted(row, name);
@@ -100,6 +111,27 @@ final class RelatedSection {
             ui.margin(rows, row, 4);
         }
         if (!any) ui.fill(rows, ui.text("No linked records.", 14, Theme.MUTED));
+    }
+
+    private ImageView thumbnail(Links.Target target) {
+        ImageView image = new ImageView(ui.context);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setBackgroundColor(Theme.PANEL);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        image.setPadding(0, 0, 0, 0);
+        if (target.primaryUrl != null) image.setOnClickListener(view -> open(target));
+        try {
+            host.workspace().thumbnail(host.workspace().image(target.thumbnail), bitmap -> {
+                if (!host.activity().isDestroyed()) image.setImageBitmap(bitmap);
+            }, error -> { /* The row still shows its label. */ });
+        } catch (IllegalStateException closed) {
+            // Local storage closed; the row still shows its label.
+        }
+        return image;
+    }
+
+    private void open(Links.Target target) {
+        if (!Browser.open(host.activity(), target.primaryUrl)) host.message("This device has no browser.", true);
     }
 
     private int indexOf(Notes.Relation link) {

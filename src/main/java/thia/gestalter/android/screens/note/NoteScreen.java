@@ -49,7 +49,7 @@ public final class NoteScreen extends Screen {
         if (pending != null) draft.restore(pending);
         pending = null;
         images = new ImageAttachments(host, draft.fields.images, draft.fields.added, this::update);
-        related = new RelatedSection(host.views(), draft, this::update, key -> host.go(Route.note(key)));
+        related = new RelatedSection(host, draft, this::update, key -> host.go(Route.note(key)));
         if (targets != null) related.targets(targets);
     }
 

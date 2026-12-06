@@ -211,11 +211,18 @@ public final class MobilePeer {
                 send("result", replica.status());
                 break;
             }
-            case "sync":
+            case "sync": {
                 sync(replica, 1);
                 note(replica, "Desktop note");
+                Links.Target artifact = Links.find(replica.linkTargets(), "artifact", "name:637572766520736b65746368626f6f6b");
+                require(artifact != null && "https://example.org/curves".equals(artifact.primaryUrl)
+                        && artifact.thumbnail != null, "Artifact address or thumbnail was not projected");
+                try (InputStream in = replica.image(artifact.thumbnail)) {
+                    require(Arrays.equals(Files.readAllBytes(png), in.readAllBytes()), "Thumbnail bytes changed");
+                }
                 send("result", replica.status());
                 break;
+            }
             case "queue-crud": {
                 Notes.Note original = queued(replica, "Desktop note");
                 Notes.Fields edit = Notes.Fields.of(original);

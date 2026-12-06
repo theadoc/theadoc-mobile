@@ -13,11 +13,29 @@ public final class Links {
         public final String kind;
         public final String id;
         public final String label;
+        /** An artifact's http(s) address, or null. */
+        public final String primaryUrl;
+        /** An artifact's thumbnail, held in its first file, or null. */
+        public final Notes.Image thumbnail;
 
         Target(String kind, String id, String label) {
+            this(kind, id, label, null, null);
+        }
+
+        Target(String kind, String id, String label, String primaryUrl, Notes.Image thumbnail) {
             this.kind = kind;
             this.id = id;
             this.label = label;
+            this.primaryUrl = primaryUrl;
+            this.thumbnail = thumbnail;
+        }
+
+        /** Whether this target shows the same as {@code other}. */
+        public boolean sameAs(Target other) {
+            return kind.equals(other.kind) && id.equals(other.id) && label.equals(other.label)
+                    && Objects.equals(primaryUrl, other.primaryUrl)
+                    && Objects.equals(thumbnail == null ? null : thumbnail.id,
+                            other.thumbnail == null ? null : other.thumbnail.id);
         }
     }
 
@@ -38,11 +56,37 @@ public final class Links {
             String key = head.get("key").getAsString();
             if (!key.equals(Json.recordKey(kind, id))) continue;
             String name = Json.string(value, "name", "").trim();
-            if (!name.isEmpty()) found.putIfAbsent(key, new Target(kind, id, name));
+            if (name.isEmpty()) continue;
+            found.putIfAbsent(key, kind.equals("artifact")
+                    ? new Target(kind, id, name, webUrl(value), thumbnail(value, head)) : new Target(kind, id, name));
         }
         List<Target> targets = new ArrayList<>(found.values());
         targets.sort(Comparator.comparing(target -> target.label.toLowerCase(Locale.ROOT)));
         return targets;
+    }
+
+    private static String webUrl(JsonObject artifact) {
+        String url = Json.string(artifact, "primaryUrl", "");
+        return url.matches("https?://\\S+") ? url : null;
+    }
+
+    /** An artifact's thumbnail reference paired with the head's first file (theadoc-core artifact v3). */
+    private static Notes.Image thumbnail(JsonObject artifact, JsonObject head) {
+        JsonElement reference = artifact.get("thumbnail");
+        JsonElement files = head.get("files");
+        if (!(reference instanceof JsonObject) || !(files instanceof JsonArray) || files.getAsJsonArray().isEmpty())
+            return null;
+        JsonObject ref = reference.getAsJsonObject();
+        JsonElement first = files.getAsJsonArray().get(0);
+        if (Json.string(ref, "id", "").isEmpty() || !Json.string(ref, "mediaType", "").startsWith("image/")
+                || !(first instanceof JsonArray)) return null;
+        return new Notes.Image(ref, first.getAsJsonArray());
+    }
+
+    /** The linked record, or null when this device has no such record. */
+    public static Target find(List<Target> targets, String kind, String id) {
+        for (Target target : targets) if (target.kind.equals(kind) && target.id.equals(id)) return target;
+        return null;
     }
 
     /** The label of a linked record, or null when this device has no such record. */

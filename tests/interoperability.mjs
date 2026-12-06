@@ -203,14 +203,23 @@ test('Olymp 2.0 relay: mobile, desktop projection and fresh-device recovery', { 
     const desktopValue = { kind: 'note', id: desktopNote, text: 'Desktop note', related,
       title: 'Desktop title', tags: ['desktop-tag'], aliases: ['desktop alias'], extra: 'Desktop extra' };
     await authoring.put(sdk.recordKey(desktopValue), desktopValue);
+    // Artifact v3: the thumbnail's bytes are the artifact's first file.
     const linkedArtifact = { ...related[0], name: 'Curve Sketchbook', primaryUrl: 'https://example.org/curves',
-      urls: { archive: 'https://web.archive.org/web/2026/https://example.org/curves' } };
-    await authoring.put(sdk.recordKey(linkedArtifact), linkedArtifact);
+      urls: { archive: 'https://web.archive.org/web/2026/https://example.org/curves' },
+      thumbnail: { id: 'f0c7a1d2-5b3e-4c8f-9a6d-2e1b0c9d8a7f', mediaType: 'image/png' } };
+    await authoring.put(sdk.recordKey(linkedArtifact), linkedArtifact, [pixels]);
     assert.equal(await authoring.sync(), 1);
     const originalUnknown = (await authoring.records()).find(h => h.id === academicOp);
     authoring.close();
-    assert.equal((await eventually(() => desktop.call('getNote', [desktopNote]), 'the desktop note')).text,
-      'Desktop note');
+    const desktopShown = await eventually(() => desktop.call('getNote', [desktopNote]), 'the desktop note');
+    assert.equal(desktopShown.text, 'Desktop note');
+    const relatedArtifact = await eventually(async () => {
+      const [ref] = (await desktop.call('getNote', [desktopNote])).related;
+      return ref.thumbnail && ref;
+    }, 'the artifact thumbnail on desktop');
+    assert.equal(relatedArtifact.primaryUrl, linkedArtifact.primaryUrl);
+    const thumbnailShown = await desktop.call('getImage', [linkedArtifact.thumbnail.id]);
+    assert.deepEqual(Buffer.from(thumbnailShown.split(',')[1], 'base64'), pixels);
 
     // Offline capture survives SIGKILL and restart; an interrupted transfer stays invisible.
     const capturedKey = await mobile('offline');
@@ -251,7 +260,9 @@ test('Olymp 2.0 relay: mobile, desktop projection and fresh-device recovery', { 
     assert.deepEqual(edited.value, { ...desktopValue, text: 'Updated from Queue', tags: ['desktop-tag', 'no-queue'],
       related: [{ ...related[0], relation: 'cited in' }] });
     assert.equal(heads.find(h => h.key === sdk.recordKey({ kind: 'note', id: disposable.id })).deleted, true);
-    assert.deepEqual(heads.find(h => h.key === sdk.recordKey(linkedArtifact)).value, linkedArtifact);
+    const artifactHead = heads.find(h => h.key === sdk.recordKey(linkedArtifact));
+    assert.deepEqual(artifactHead.value, linkedArtifact);
+    assert.deepEqual(Buffer.from(await recovered.attachment(artifactHead.files[0])), pixels);
     const [recoveredState, recoveredChunks] = recovered.snapshot();
     recovered.close();
 
